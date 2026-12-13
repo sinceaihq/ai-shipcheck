@@ -48,6 +48,17 @@ jobs:
             exit 1
           fi
 
+      # A dispatch can name any branch, and the publish job would publish that
+      # branch and move the major tag onto it. A dry run may verify a candidate
+      # branch; a real release is cut from main only.
+      - name: Releases are cut from main
+        if: ${{ inputs.dry-run == false }}
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::A release must be dispatched from main, not $GITHUB_REF. Dry runs may use any branch."
+            exit 1
+          fi
+
       - name: Version input matches package.json
         run: |
           declared=$(node -p "require('./package.json').version")
@@ -90,7 +101,7 @@ jobs:
   publish:
     name: Publish to npm
     needs: verify
-    if: ${{ inputs.dry-run == false }}
+    if: ${{ inputs.dry-run == false && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     environment: release
     permissions:

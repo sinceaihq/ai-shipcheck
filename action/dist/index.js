@@ -3000,7 +3000,7 @@ function plural(n, singular, pluralForm) {
 }
 
 // src/version.ts
-var VERSION = "1.0.1";
+var VERSION = "1.1.0";
 
 // src/utils/fingerprint.ts
 function findingFingerprint(finding) {

@@ -17,6 +17,8 @@ The full policy is in [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-13
+
 ### Added
 
 - `--baseline <file>` and `--write-baseline` let existing projects record accepted
@@ -45,6 +47,10 @@ The full policy is in [docs/RELEASING.md](docs/RELEASING.md).
   dependency. Releasing itself needs no npm credential and is unaffected. This
   is the project's only remaining single point of failure, and it is now
   written down rather than known only to the original maintainer.
+- `release.yml` refuses a real release dispatched from any branch other than
+  `main`, and skips the publish job there. A dispatch can name any branch, and
+  nothing previously stopped one from publishing that branch to npm and moving
+  the `v1` tag onto it. Dry runs may still verify any branch.
 - esbuild 0.28 and ESLint 10. The esbuild bump regenerates
   `action/dist/index.js`, which is the code a workflow pinned to `@v1`
   executes, so the rebuilt bundle is committed with it.
@@ -208,6 +214,7 @@ Notable corrections found this way:
 - Resource limits that truncate a scan are surfaced in the report and in
   `stats.truncated` instead of being silently discarded.
 
-[Unreleased]: https://github.com/sinceaihq/ai-shipcheck/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/sinceaihq/ai-shipcheck/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/sinceaihq/ai-shipcheck/releases/tag/v1.1.0
 [1.0.1]: https://github.com/sinceaihq/ai-shipcheck/releases/tag/v1.0.1
 [1.0.0]: https://github.com/sinceaihq/ai-shipcheck/releases/tag/v1.0.0
