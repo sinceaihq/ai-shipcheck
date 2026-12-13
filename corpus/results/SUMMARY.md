@@ -1,33 +1,33 @@
 # Corpus validation summary
 
-Generated 2026-11-13T21:49:30.454Z
+Generated 2026-12-13T11:38:46.849Z
 
-20 repositories scanned, 2805 findings, 33438 files.
+20 repositories scanned, 2806 findings, 33438 files.
 
 ## Per repository
 
 | Repository | Commit | Score | Verdict | Findings | Files | ms |
 | --- | --- | --- | --- | --- | --- | --- |
-| [vercel/ai-chatbot](https://github.com/vercel/ai-chatbot) | `c2f8235e1f` | 86 | NEEDS ATTENTION | 45 | 163 | 263 |
-| [steven-tey/novel](https://github.com/steven-tey/novel) | `fa95098e66` | 93 | NEEDS ATTENTION | 9 | 73 | 91 |
-| [supabase-community/nextjs-openai-doc-search](https://github.com/supabase-community/nextjs-openai-doc-search) | `50d6bb7170` | 96 | NEEDS ATTENTION | 7 | 24 | 46 |
-| [vercel/platforms](https://github.com/vercel/platforms) | `ec12e65709` | 95 | NEEDS ATTENTION | 5 | 24 | 30 |
-| [shadcn-ui/ui](https://github.com/shadcn-ui/ui) | `683a5a9b37` | 86 | NEEDS ATTENTION | 60 | 4150 | 3305 |
-| [t3-oss/create-t3-app](https://github.com/t3-oss/create-t3-app) | `4709861f7e` | 94 | NEEDS ATTENTION | 5 | 358 | 316 |
-| [documenso/documenso](https://github.com/documenso/documenso) | `4285c88f12` | 58 | NOT READY | 170 | 2367 | 3155 |
-| [dubinc/dub](https://github.com/dubinc/dub) | `dc21ec5285` | 53 | NOT READY | 372 | 4337 | 5679 |
-| [excalidraw/excalidraw](https://github.com/excalidraw/excalidraw) | `e1bb9ff8f8` | 74 | NOT READY | 53 | 718 | 1023 |
-| [TanStack/query](https://github.com/TanStack/query) | `2969edf32f` | 91 | NEEDS ATTENTION | 19 | 1994 | 1815 |
-| [expressjs/express](https://github.com/expressjs/express) | `023767fe98` | 99 | READY | 2 | 158 | 216 |
-| [fastify/fastify](https://github.com/fastify/fastify) | `1beaf7e72d` | 98 | READY | 12 | 356 | 263 |
-| [honojs/hono](https://github.com/honojs/hono) | `499c35ebda` | 91 | NEEDS ATTENTION | 19 | 422 | 389 |
-| [drizzle-team/drizzle-orm](https://github.com/drizzle-team/drizzle-orm) | `b7862528fd` | 65 | NOT READY | 135 | 1315 | 1251 |
-| [nextauthjs/next-auth](https://github.com/nextauthjs/next-auth) | `a1a16a5a77` | 63 | NOT READY | 71 | 792 | 785 |
-| [Mintplex-Labs/anything-llm](https://github.com/Mintplex-Labs/anything-llm) | `35c58d8990` | 47 | NOT READY | 1026 | 1340 | 3290 |
-| [langchain-ai/langchainjs](https://github.com/langchain-ai/langchainjs) | `679f79bd19` | 65 | NOT READY | 70 | 2415 | 2586 |
-| [payloadcms/payload](https://github.com/payloadcms/payload) | `528977b62c` | 61 | NOT READY | 106 | 7542 | 8797 |
-| [usebruno/bruno](https://github.com/usebruno/bruno) | `cedf838138` | 68 | NOT READY | 571 | 2753 | 7253 |
-| [vitejs/vite](https://github.com/vitejs/vite) | `ee644014aa` | 75 | NOT READY | 48 | 2137 | 2714 |
+| [vercel/ai-chatbot](https://github.com/vercel/ai-chatbot) | `c2f8235e1f` | 86 | NEEDS ATTENTION | 45 | 163 | 301 |
+| [steven-tey/novel](https://github.com/steven-tey/novel) | `fa95098e66` | 93 | NEEDS ATTENTION | 9 | 73 | 86 |
+| [supabase-community/nextjs-openai-doc-search](https://github.com/supabase-community/nextjs-openai-doc-search) | `50d6bb7170` | 96 | NEEDS ATTENTION | 7 | 24 | 59 |
+| [vercel/platforms](https://github.com/vercel/platforms) | `ec12e65709` | 95 | NEEDS ATTENTION | 5 | 24 | 24 |
+| [shadcn-ui/ui](https://github.com/shadcn-ui/ui) | `683a5a9b37` | 86 | NEEDS ATTENTION | 60 | 4150 | 3447 |
+| [t3-oss/create-t3-app](https://github.com/t3-oss/create-t3-app) | `4709861f7e` | 94 | NEEDS ATTENTION | 5 | 358 | 349 |
+| [documenso/documenso](https://github.com/documenso/documenso) | `4285c88f12` | 58 | NOT READY | 170 | 2367 | 3475 |
+| [dubinc/dub](https://github.com/dubinc/dub) | `dc21ec5285` | 54 | NOT READY | 371 | 4337 | 6117 |
+| [excalidraw/excalidraw](https://github.com/excalidraw/excalidraw) | `e1bb9ff8f8` | 74 | NOT READY | 53 | 718 | 1044 |
+| [TanStack/query](https://github.com/TanStack/query) | `2969edf32f` | 91 | NEEDS ATTENTION | 19 | 1994 | 1380 |
+| [expressjs/express](https://github.com/expressjs/express) | `023767fe98` | 99 | READY | 2 | 158 | 120 |
+| [fastify/fastify](https://github.com/fastify/fastify) | `1beaf7e72d` | 98 | READY | 12 | 356 | 312 |
+| [honojs/hono](https://github.com/honojs/hono) | `499c35ebda` | 91 | NEEDS ATTENTION | 19 | 422 | 478 |
+| [drizzle-team/drizzle-orm](https://github.com/drizzle-team/drizzle-orm) | `b7862528fd` | 65 | NOT READY | 135 | 1315 | 1270 |
+| [nextauthjs/next-auth](https://github.com/nextauthjs/next-auth) | `a1a16a5a77` | 63 | NOT READY | 71 | 792 | 790 |
+| [Mintplex-Labs/anything-llm](https://github.com/Mintplex-Labs/anything-llm) | `35c58d8990` | 47 | NOT READY | 1027 | 1340 | 3639 |
+| [langchain-ai/langchainjs](https://github.com/langchain-ai/langchainjs) | `679f79bd19` | 65 | NOT READY | 71 | 2415 | 2829 |
+| [payloadcms/payload](https://github.com/payloadcms/payload) | `528977b62c` | 61 | NOT READY | 106 | 7542 | 10353 |
+| [usebruno/bruno](https://github.com/usebruno/bruno) | `cedf838138` | 68 | NOT READY | 571 | 2753 | 4186 |
+| [vitejs/vite](https://github.com/vitejs/vite) | `ee644014aa` | 75 | NOT READY | 48 | 2137 | 1758 |
 
 ## Findings by rule
 
@@ -38,8 +38,8 @@ Generated 2026-11-13T21:49:30.454Z
 | `reliability/swallowed-error` | 330 | 13 |
 | `accessibility/inaccessible-interactive-element` | 204 | 9 |
 | `ai-cost/missing-token-limit` | 198 | 6 |
+| `database/raw-sql-interpolation` | 151 | 5 |
 | `reliability/unhandled-promise` | 151 | 15 |
-| `database/raw-sql-interpolation` | 150 | 5 |
 | `security/dangerous-html` | 103 | 14 |
 | `performance/n-plus-one-query` | 82 | 7 |
 | `performance/next-unoptimized-image` | 80 | 7 |
