@@ -11,13 +11,15 @@ const LOCAL_HOST =
 
 /**
  * An authority that describes the shape of a connection string instead of
- * naming a server: `HOST:PORT`, `host:port`, `hostname`. A port that is a word
- * cannot be dialled, so `mysql://USER:PASSWORD@HOST:PORT/DATABASE` is help
- * text - an error message, a form placeholder - and there is no credential in
- * it to leak. A port supplied by interpolation (`:${port}`) is not a word, and
- * a URL written that way still carries whatever password precedes it.
+ * naming a server: `HOST:PORT`, `host:port`, `hostname`, `<host>`. Both
+ * halves must be placeholder words. `mysql://USER:PASSWORD@HOST:PORT/DATABASE`
+ * is help text - an error message, a form placeholder - with no credential in
+ * it to leak, but `db.prod.example.com:PORT` names a real server, and the
+ * password next to it is real even if a deploy script fills the port in later.
+ * A port supplied by interpolation (`:${port}`) is not a word either.
  */
-const SYNTAX_TEMPLATE_HOST = /^(?:host(?:name)?(?::[A-Za-z_]+)?|[^:[\]]+:[A-Za-z_]+)$/i;
+const SYNTAX_TEMPLATE_HOST =
+  /^[<[{]?(?:host(?:name)?|server|address|domain)[>\]}]?(?::[<[{]?port(?:_?number)?[>\]}]?)?$/i;
 
 export default defineRule({
   meta: {

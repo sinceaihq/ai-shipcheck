@@ -138,6 +138,39 @@ describe('security/hardcoded-secret', () => {
     expect(fired).toContain('security/hardcoded-secret');
   });
 
+  it('does not treat a value that spells its own binding as a credential', async () => {
+    // Not built from words (it has digits), so only the same-name check
+    // excuses it. Without that check this is reported.
+    const fired = await scanCase({
+      'lib/a.ts': "export const STRIPE_SECRET_KEY_2024_PROD = 'STRIPE_SECRET_KEY_2024_PROD';",
+    });
+    expect(fired).not.toContain('security/hardcoded-secret');
+  });
+
+  // Guards added after review of the narrowing above: each is a real
+  // credential the narrowed rule must keep reporting.
+  it('still reports a provider-format key used as placeholder text', async () => {
+    // A placeholder is shown to every visitor, so a real key there is worse,
+    // not better. Only word-built example text is excused.
+    const fired = await scanCase({
+      'components/KeyField.tsx':
+        'export function KeyField() {\n  return <input placeholder="sk-SHIPCHECKFIXTUREKEY0000000000000000" />;\n}',
+    });
+    expect(fired).toContain('security/hardcoded-secret');
+  });
+
+  it.each([
+    ['.envrc', 'export JWT_SECRET="MySuperSecretJwtSigningKeyProd"\n'],
+    [
+      '.github/workflows/deploy.yml',
+      'jobs:\n  deploy:\n    runs-on: ubuntu-latest\n    env:\n      JWT_SECRET: "MySuperSecretJwtSigningKeyProd"\n    steps:\n      - run: ./deploy.sh\n',
+    ],
+  ])('still reports a secret made of words in %s', async (file, content) => {
+    // Configuration, like .env: the value is never a name.
+    const fired = await scanCase({ [file]: content });
+    expect(fired).toContain('security/hardcoded-secret');
+  });
+
   it('still detects a key in another attribute of a field that has a placeholder', async () => {
     const fired = await scanCase({
       'components/KeyField.tsx':
@@ -207,6 +240,23 @@ describe('security/unsafe-shell-exec', () => {
     });
     expect(lines).toEqual([3, 4, 5]);
   });
+
+  it('reads the argument array when the call asks for a shell', async () => {
+    // With shell: true, Node joins the arguments into the command line, so
+    // interpolation in the array is injectable. Without it, it is not.
+    const lines = await reportedLines({
+      'lib/install.ts': [
+        "import { spawn, execFile } from 'node:child_process';",
+        'export function install(pkg: string, version: string, branch: string): void {',
+        "  spawn('npm', ['install', `${pkg}@${version}`], { shell: true });",
+        "  execFile('git', ['checkout', 'origin/' + branch], { shell: true }, () => {});",
+        "  spawn('npm', ['install', `${pkg}@${version}`]);",
+        "  spawn('npm', ['ci'], { shell: true });",
+        '}',
+      ].join('\n'),
+    });
+    expect(lines).toEqual([3, 4]);
+  });
 });
 
 describe('database/hardcoded-connection-string', () => {
@@ -229,6 +279,9 @@ describe('database/hardcoded-connection-string', () => {
     ['no port', "'mongodb+srv://app:Hx9Kd2NbTgH5sYcJ@cluster0.acme-corp.net/app'"],
     // Only the port is supplied at runtime; the password is still in source.
     ['an interpolated port', '`postgres://app:Hx9Kd2NbTgH5sYcJ@db.acme-corp.net:${port}/app`'],
+    // A real server with only the port left as a word for a deploy script to
+    // fill in: the password is still real.
+    ['a real host and a word port', "'postgres://app:Hx9Kd2NbTgH5sYcJ@db.acme-corp.net:PORT/app'"],
   ])('still reports a real password with %s', async (_what, literal) => {
     const fired = await scanCase({
       'lib/db.ts': `const port = 5432;\nexport const url = ${literal};\nexport { port };`,

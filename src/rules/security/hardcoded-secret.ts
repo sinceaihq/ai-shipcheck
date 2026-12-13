@@ -18,9 +18,19 @@ const SECRET_NAME =
 /**
  * The literal is the example text of a form field: `placeholder="sk-..."` in
  * JSX, or `placeholder: '...'` in a field definition. It is rendered to every
- * visitor by design, and it is there to show what a key looks like.
+ * visitor by design, and it is there to show what a key looks like - so a
+ * value there is reported only when it is a real provider-format key, and
+ * even then not when it is spelled out in words (`sk-myApiKeyGoesHere`).
  */
 const PLACEHOLDER_ATTRIBUTE = /\bplaceholder\s*[:=]\s*\{?\s*$/;
+
+/**
+ * JavaScript and TypeScript source, where a string literal on a
+ * credential-named binding is very often a name. Workflow YAML and shell-style
+ * files such as `.envrc` are read by this rule too, but there a value is
+ * configuration, as it is in `.env`.
+ */
+const PROGRAM_SOURCE = /\.[cm]?[jt]sx?$/;
 
 export default defineRule({
   meta: {
@@ -98,11 +108,16 @@ export default defineRule({
       if (value.length < 12 || value.length > 512) continue;
 
       const before = content.slice(Math.max(0, literal.start - 80), literal.start);
-      if (PLACEHOLDER_ATTRIBUTE.test(before)) continue;
+      if (
+        PLACEHOLDER_ATTRIBUTE.test(before) &&
+        (matchSignature(value) === null || isBuiltFromWords(value))
+      ) {
+        continue;
+      }
       const assignment = SECRET_ASSIGNMENT.exec(before);
       const assignedTo = assignment?.[1] ?? null;
 
-      const verdict = classify(value, assignedTo, { inSource: true });
+      const verdict = classify(value, assignedTo, { inSource: PROGRAM_SOURCE.test(file.path) });
       if (verdict === null) continue;
 
       reported++;
@@ -131,10 +146,11 @@ interface Verdict {
  * are accepted at high confidence, and only then is entropy considered - and
  * entropy alone is never enough without a credential-shaped binding name.
  *
- * @param options.inSource - The value is a string literal in program source,
- *   where a literal on a credential-named binding is very often a *name* - an
- *   error code, a storage key, a label. In an environment file the right-hand
- *   side is always a configured value, so that reading does not apply there.
+ * @param options.inSource - The value is a string literal in JavaScript or
+ *   TypeScript source, where a literal on a credential-named binding is very
+ *   often a *name* - an error code, a storage key, a label. In an environment
+ *   file, `.envrc` or workflow YAML the value is configuration, so that
+ *   reading does not apply there.
  */
 function classify(
   value: string,

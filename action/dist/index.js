@@ -4011,6 +4011,7 @@ var ENTROPY_THRESHOLD = 3.6;
 var SECRET_ASSIGNMENT = /(?:const|let|var|readonly|public|private)?\s*([A-Za-z_$][\w$]*)\s*[:=]\s*$/;
 var SECRET_NAME = /(?:secret|token|password|passwd|pwd|apikey|api_key|accesskey|access_key|privatekey|private_key|credential|auth|clientsecret|client_secret|dsn|connectionstring|connection_string)/i;
 var PLACEHOLDER_ATTRIBUTE = /\bplaceholder\s*[:=]\s*\{?\s*$/;
+var PROGRAM_SOURCE = /\.[cm]?[jt]sx?$/;
 var hardcoded_secret_default = defineRule({
   meta: {
     id: "security/hardcoded-secret",
@@ -4074,10 +4075,12 @@ var hardcoded_secret_default = defineRule({
       const value = literal.value;
       if (value.length < 12 || value.length > 512) continue;
       const before = content.slice(Math.max(0, literal.start - 80), literal.start);
-      if (PLACEHOLDER_ATTRIBUTE.test(before)) continue;
+      if (PLACEHOLDER_ATTRIBUTE.test(before) && (matchSignature(value) === null || isBuiltFromWords(value))) {
+        continue;
+      }
       const assignment = SECRET_ASSIGNMENT.exec(before);
       const assignedTo = assignment?.[1] ?? null;
-      const verdict = classify(value, assignedTo, { inSource: true });
+      const verdict = classify(value, assignedTo, { inSource: PROGRAM_SOURCE.test(file.path) });
       if (verdict === null) continue;
       reported++;
       ctx.report({
@@ -4399,12 +4402,14 @@ var unsafe_shell_exec_default = defineRule({
       if (reported >= MAX_FINDINGS_PER_RULE) return;
       const fn = match.groups[0];
       if (fn === void 0) continue;
-      const argsRegion = file.content.slice(match.index, match.index + 400);
-      const usesShellOption = /shell\s*:\s*(?:true|['"])/.test(argsRegion);
+      const [command, args, options] = leadingArguments(file, match.index);
+      const usesShellOption = [args, options].some(
+        (arg) => arg !== void 0 && /\bshell\s*:\s*(?:true|['"])/.test(arg)
+      );
       const isShellFn = fn === "exec" || fn === "execSync";
       if (!isShellFn && !usesShellOption) continue;
-      const command = firstArgument(file, match.index);
-      if (command === null || !hasInterpolation(command)) continue;
+      const interpolated = command !== void 0 && hasInterpolation(command) || !isShellFn && args?.trimStart().startsWith("[") === true && hasInterpolation(args);
+      if (!interpolated) continue;
       reported++;
       ctx.report({
         title: `${fn}() runs a shell command built from interpolated values`,
@@ -4416,23 +4421,29 @@ var unsafe_shell_exec_default = defineRule({
   }
 });
 var MAX_COMMAND_LENGTH = 4e3;
-function firstArgument(file, offset) {
+function leadingArguments(file, offset) {
   const code = file.code;
   const open = code.indexOf("(", offset);
-  if (open === -1) return null;
+  if (open === -1) return [];
   const limit = Math.min(code.length, open + 1 + MAX_COMMAND_LENGTH);
+  const args = [];
+  let start = open + 1;
   let depth = 0;
-  for (let i = open + 1; i < limit; i++) {
+  for (let i = open + 1; i < limit && args.length < 3; i++) {
     const ch = code[i];
     if (ch === "(" || ch === "[" || ch === "{") depth++;
     else if (ch === ")" || ch === "]" || ch === "}") {
-      if (depth === 0) return file.content.slice(open + 1, i);
+      if (depth === 0) {
+        args.push(file.content.slice(start, i));
+        break;
+      }
       depth--;
     } else if (ch === "," && depth === 0) {
-      return file.content.slice(open + 1, i);
+      args.push(file.content.slice(start, i));
+      start = i + 1;
     }
   }
-  return null;
+  return args;
 }
 function hasInterpolation(command) {
   if (/`[^`]*\$\{/.test(command)) return true;
@@ -5131,7 +5142,7 @@ var destructive_migration_default = defineRule({
 // src/rules/database/hardcoded-connection-string.ts
 var CONNECTION_STRING = /\b(postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|rediss|amqp|clickhouse):\/\/([^:@\s/'"]{1,64}):([^@\s'"]{1,256})@([^\s/'"]{1,256})/g;
 var LOCAL_HOST = /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|host\.docker\.internal|db|postgres|mysql|redis|mongo)(?::\d+)?$/;
-var SYNTAX_TEMPLATE_HOST = /^(?:host(?:name)?(?::[A-Za-z_]+)?|[^:[\]]+:[A-Za-z_]+)$/i;
+var SYNTAX_TEMPLATE_HOST = /^[<[{]?(?:host(?:name)?|server|address|domain)[>\]}]?(?::[<[{]?port(?:_?number)?[>\]}]?)?$/i;
 var hardcoded_connection_string_default = defineRule({
   meta: {
     id: "database/hardcoded-connection-string",

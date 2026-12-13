@@ -131,11 +131,14 @@ Every fix ships with a regression test.
 - **Secrets that read like names.** Outside the exact provider formats
   (`sk-ant-…`, `ghp_…`, a PEM block), `security/hardcoded-secret` looks for an
   *opaque* token on a credential-named binding. A secret written as words in an
-  identifier convention — `const jwtSecret = 'MySuperSecretJwtSigningKey'`, or
-  `my-super-secret-jwt-signing-key` — is indistinguishable from an error code
-  or a storage key and is not reported from source code. The same value in a
-  committed `.env` file is. Short secrets (under 24 characters) are not
-  detected by this path at all.
+  identifier convention — `const jwtSecret = 'MySuperSecretJwtSigningKey'`,
+  `dbPassword = 'ProductionDatabasePassword'` — is indistinguishable from an
+  error code or a storage key and is not reported from JavaScript or
+  TypeScript source. The same value in a committed `.env` file, an `.envrc` or
+  workflow YAML is reported, as configuration is never a name. A lowercase
+  kebab or snake value (`my-super-secret-jwt-signing-key`) is not reported
+  anywhere, including `.env` files; that predates v1.1. Short secrets (under 24
+  characters) are not detected by this path at all.
 - **Obfuscated or minified code.** Files with very long average lines are
   skipped as generated.
 - **Very large files.** Files over 1 MiB or 20,000 lines are skipped; the
