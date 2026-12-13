@@ -67,6 +67,12 @@ lockfiles, generated directories) and any `.gitignore` files found.
 You can also add a `.shipcheckignore` file anywhere in the tree; it uses the
 same syntax as `.gitignore` and is scoped to its directory.
 
+When the scan root is a git working tree, a directory inside it that is a
+separate git checkout - a nested clone, or a linked worktree such as the ones
+coding agents create under `.worktrees/` or `.claude/worktrees/` - is skipped
+the way git skips it, and the report says which. Submodules are scanned as part
+of the project. To check a worktree, scan it directly.
+
 ### `rules`
 
 Keyed by rule id. Run `ai-shipcheck rules` to see them all.

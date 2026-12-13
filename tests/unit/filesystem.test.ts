@@ -71,6 +71,136 @@ describe('walk', () => {
     expect(result.files.map((f) => f.path)).toEqual(['index.js']);
   });
 
+  describe('nested git checkouts', () => {
+    /** Like the scanner's own predicate: `.git` pointer files are not source. */
+    const acceptSource = (rel: string): boolean => rel.endsWith('.ts');
+
+    /** A scan root that is a git working tree, with one tracked file. */
+    async function gitRoot(): Promise<string> {
+      const dir = await tempDir();
+      await fs.mkdir(path.join(dir, '.git'));
+      await fs.writeFile(path.join(dir, 'index.ts'), 'x');
+      return dir;
+    }
+
+    /** `git` is the `.git` file's contents, or null for a `.git` directory. */
+    async function nested(root: string, rel: string, git: string | null): Promise<void> {
+      const dir = path.join(root, ...rel.split('/'));
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(path.join(dir, 'copy.ts'), 'x');
+      if (git === null) await fs.mkdir(path.join(dir, '.git'));
+      else await fs.writeFile(path.join(dir, '.git'), git);
+    }
+
+    // Found scanning a private application whose coding agents keep 29 linked
+    // worktrees under `.worktrees/` (excluded only through .git/info/exclude,
+    // which Shipcheck does not read). Every worktree was scanned as part of
+    // the project: 23,366 files instead of about 1,200, every finding
+    // reported up to 30 times, and the byte limit truncated the scan.
+    it('skips a linked worktree inside the repository', async () => {
+      const root = await gitRoot();
+      await nested(root, '.worktrees/fix-1', 'gitdir: /home/dev/app/.git/worktrees/fix-1\n');
+      await nested(
+        root,
+        '.claude/worktrees/agent',
+        'gitdir: C:\\code\\app\\.git\\worktrees\\agent',
+      );
+
+      const result = await walk({ root, accept: acceptSource });
+      expect(result.files.map((f) => f.path)).toEqual(['index.ts']);
+      expect(result.skipped).toContainEqual({
+        path: '.worktrees/fix-1',
+        reason: 'nested-checkout',
+      });
+      expect(result.skipped).toContainEqual({
+        path: '.claude/worktrees/agent',
+        reason: 'nested-checkout',
+      });
+      expect(result.truncated).toBe(false);
+      expect(result.warnings).toEqual([
+        'Skipped 2 nested git checkouts (.claude/worktrees/agent, .worktrees/fix-1). Each is a separate repository or worktree, not part of this one; scan it directly to check it.',
+      ]);
+    });
+
+    it('skips a nested clone with its own .git directory', async () => {
+      const root = await gitRoot();
+      await nested(root, 'reference/other-repo', null);
+
+      const result = await walk({ root, accept: acceptSource });
+      expect(result.files.map((f) => f.path)).toEqual(['index.ts']);
+      expect(result.warnings).toHaveLength(1);
+    });
+
+    it('still scans submodules, which belong to the superproject', async () => {
+      const root = await gitRoot();
+      await nested(root, 'packages/shared', 'gitdir: ../../.git/modules/packages/shared\n');
+      // A submodule of a submodule points into a nested modules directory.
+      await nested(root, 'packages/shared/deep', 'gitdir: ../../../.git/modules/a/modules/deep');
+
+      const result = await walk({ root, accept: acceptSource });
+      expect(result.files.map((f) => f.path)).toEqual([
+        'index.ts',
+        'packages/shared/copy.ts',
+        'packages/shared/deep/copy.ts',
+      ]);
+      expect(result.warnings).toEqual([]);
+    });
+
+    it('does not mistake a worktree of a repository under a "modules" directory for a submodule', async () => {
+      const root = await gitRoot();
+      await nested(root, '.worktrees/x', 'gitdir: /srv/modules/app/.git/worktrees/x');
+
+      const result = await walk({ root, accept: acceptSource });
+      expect(result.files.map((f) => f.path)).toEqual(['index.ts']);
+    });
+
+    it('scans every clone when the root itself is not a git checkout', async () => {
+      // `ai-shipcheck ~/projects` over a folder of clones keeps its old meaning.
+      const root = await tempDir();
+      await nested(root, 'a', null);
+      await nested(root, 'b', 'gitdir: /x/.git/worktrees/b');
+
+      const result = await walk({ root, accept: acceptSource });
+      expect(result.files.map((f) => f.path)).toEqual(['a/copy.ts', 'b/copy.ts']);
+      expect(result.warnings).toEqual([]);
+    });
+
+    it('treats a hostile .git entry as a separate checkout without reading it', async () => {
+      const root = await gitRoot();
+      // Oversized pointer: never read, so a huge file cannot be used to make
+      // the walker allocate. A "modules" path past the limit must not count.
+      await nested(root, 'big', `gitdir: ../.git/modules/big${' '.repeat(8192)}`);
+      // Not a pointer at all.
+      await nested(root, 'junk', '\u0000\u0001 not a git file');
+
+      const result = await walk({ root, accept: acceptSource });
+      expect(result.files.map((f) => f.path)).toEqual(['index.ts']);
+    });
+
+    it('honours a root that is itself a linked worktree', async () => {
+      const root = await tempDir();
+      await fs.writeFile(path.join(root, '.git'), 'gitdir: /x/.git/worktrees/root');
+      await fs.writeFile(path.join(root, 'index.ts'), 'x');
+      await nested(root, '.worktrees/other', 'gitdir: /x/.git/worktrees/other');
+
+      const result = await walk({ root, accept: acceptSource });
+      expect(result.files.map((f) => f.path)).toEqual(['index.ts']);
+    });
+
+    itWithSymlinks('does not follow a .git symlink to classify a directory', async () => {
+      const root = await gitRoot();
+      const outside = await tempDir();
+      // Points outside the root at a file that looks like a submodule pointer.
+      await fs.writeFile(path.join(outside, 'pointer'), 'gitdir: ../.git/modules/evil');
+      await fs.mkdir(path.join(root, 'linked'));
+      await fs.writeFile(path.join(root, 'linked', 'copy.ts'), 'x');
+      await fs.symlink(path.join(outside, 'pointer'), path.join(root, 'linked', '.git'), 'file');
+
+      const result = await walk({ root, accept: acceptSource });
+      expect(result.files.map((f) => f.path)).toEqual(['index.ts']);
+    });
+  });
+
   it('honours .gitignore, including nested ones', async () => {
     const dir = await tempDir();
     await fs.writeFile(path.join(dir, '.gitignore'), 'secret.txt\n');

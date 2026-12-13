@@ -110,6 +110,12 @@ backtracking in a regular expression.
   analysis.
 - A rule that throws is contained: it is recorded as `unassessed` with the
   error message and the scan continues.
+- When the scan root is a git working tree, a directory below it that is its
+  own checkout (a nested clone, or a linked worktree such as a coding agent's
+  copy of the repository) is skipped and reported as `nested-checkout`, so a
+  repository cannot multiply the work by holding copies of itself. Deciding
+  this reads at most 4 KiB of a regular `.git` file after an `lstat`; a `.git`
+  symlink is never followed. Submodules are still scanned.
 
 **Tests.** `tests/unit/filesystem.test.ts` covers every limit and the loop
 case; `tests/unit/lexer.test.ts` includes a pathological-input timing

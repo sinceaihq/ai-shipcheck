@@ -51,6 +51,18 @@ The full policy is in [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Fixed
 
+- A git checkout nested inside the scanned repository is no longer scanned as
+  part of it. Coding agents commonly keep linked worktrees under `.worktrees/`
+  or `.claude/worktrees/`, often untracked rather than ignored; each one was
+  read as more project source, so every finding was reported once per copy and
+  a large enough set exhausted the byte limit before the real project had been
+  read. On one application with 29 agent worktrees this took the scan from
+  23,366 files, 4,959 findings, a truncated walk and about 1.7 GB of memory to
+  1,069 files, 177 findings, a complete walk and about 240 MB, with no finding
+  in the project's own tree lost. The rule applies only when the scan root is
+  itself a git working tree; submodules are still scanned, and skipped
+  checkouts are named in the report's warnings and counted under
+  `nested-checkout` in `stats.skippedByReason`.
 - Upgrade `ignore` from 7.0.6 to 7.0.11 and rebuild the GitHub Action bundle.
   Ignore patterns now handle bracket expressions, escaped characters, trailing
   whitespace, BOM-only lines and wildcard separators more faithfully. A trailing
