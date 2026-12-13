@@ -24,6 +24,9 @@ All four must match or the publish is rejected:
 The matching `release` environment exists in this repository under
 **Settings → Environments**. Adding required reviewers to it is recommended:
 it makes a publish need a human approval click rather than only a workflow run.
+Restricting its deployment branches to `main` is recommended too. The workflow
+itself refuses a real release dispatched from any other branch, and skips the
+publish job there; a dry run may verify any branch.
 
 **Do not create an npm automation token.** A token would publish from anywhere
 that holds it; the OIDC exchange only grants publish rights to this repository,
