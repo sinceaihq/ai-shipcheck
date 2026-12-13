@@ -1,3 +1,4 @@
+import type { SourceFile } from '../../analysis/source-file.js';
 import { defineRule } from '../../core/define-rule.js';
 import { isNonProductionFile, MAX_FINDINGS_PER_RULE } from '../helpers.js';
 
@@ -35,13 +36,22 @@ export default defineRule({
       const fn = match.groups[0];
       if (fn === undefined) continue;
 
-      // execFile/spawn with an argument array do not use a shell unless asked.
-      const argsRegion = file.content.slice(match.index, match.index + 400);
-      const usesShellOption = /shell\s*:\s*(?:true|['"])/.test(argsRegion);
+      const [command, args, options] = leadingArguments(file, match.index);
+      // execFile/spawn with an argument array do not use a shell unless asked,
+      // and only this call's own options can ask: `spawn(cmd, opts)` or
+      // `spawn(cmd, args, opts)`. A window of following text would borrow the
+      // option from the next call.
+      const usesShellOption = [args, options].some(
+        (arg) => arg !== undefined && /\bshell\s*:\s*(?:true|['"])/.test(arg),
+      );
       const isShellFn = fn === 'exec' || fn === 'execSync';
       if (!isShellFn && !usesShellOption) continue;
 
-      const interpolated = hasInterpolation(file.content, match.index);
+      // With `shell: true`, Node joins the argument array into the command
+      // line, so interpolation there is as injectable as in the command.
+      const interpolated =
+        (command !== undefined && hasInterpolation(command)) ||
+        (!isShellFn && args?.trimStart().startsWith('[') === true && hasInterpolation(args));
       if (!interpolated) continue;
 
       reported++;
@@ -55,16 +65,54 @@ export default defineRule({
   },
 });
 
+/** Longest command expression worth reading; anything longer is not a call. */
+const MAX_COMMAND_LENGTH = 4000;
+
 /**
- * True when the first argument of the call at `offset` is a template literal
- * with substitutions or a concatenation involving a non-literal.
+ * Source text of the first three arguments of the call at `offset`: the
+ * command, and for `spawn`/`execFile` the argument array and the options.
+ *
+ * Extents are found on the masked view, where string, template and comment
+ * bodies are blanked, so a comma or a parenthesis inside the command text
+ * cannot end an argument early. Reading a fixed window instead reported a
+ * constant command whenever the *next* statement, or the callback, happened to
+ * contain a template literal.
+ *
+ * An argument not closed within a sane distance is left out: that is a
+ * malformed file rather than a command to judge.
  */
-function hasInterpolation(content: string, offset: number): boolean {
-  const open = content.indexOf('(', offset);
-  if (open === -1) return false;
-  const region = content.slice(open, open + 300);
-  if (/`[^`]*\$\{/.test(region)) return true;
-  if (/['"][^'"\n]*['"]\s*\+/.test(region)) return true;
-  if (/\+\s*[A-Za-z_$][\w$.]*\s*[,)]/.test(region)) return true;
+function leadingArguments(file: SourceFile, offset: number): string[] {
+  const code = file.code;
+  const open = code.indexOf('(', offset);
+  if (open === -1) return [];
+  const limit = Math.min(code.length, open + 1 + MAX_COMMAND_LENGTH);
+  const args: string[] = [];
+  let start = open + 1;
+  let depth = 0;
+  for (let i = open + 1; i < limit && args.length < 3; i++) {
+    const ch = code[i];
+    if (ch === '(' || ch === '[' || ch === '{') depth++;
+    else if (ch === ')' || ch === ']' || ch === '}') {
+      if (depth === 0) {
+        args.push(file.content.slice(start, i));
+        break;
+      }
+      depth--;
+    } else if (ch === ',' && depth === 0) {
+      args.push(file.content.slice(start, i));
+      start = i + 1;
+    }
+  }
+  return args;
+}
+
+/**
+ * True when a command expression is a template literal with substitutions or
+ * a concatenation involving a non-literal.
+ */
+function hasInterpolation(command: string): boolean {
+  if (/`[^`]*\$\{/.test(command)) return true;
+  if (/['"][^'"\n]*['"]\s*\+/.test(command)) return true;
+  if (/\+\s*[A-Za-z_$][\w$.]*\s*(?:[,)]|$)/.test(command)) return true;
   return false;
 }

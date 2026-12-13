@@ -51,12 +51,58 @@ The full policy is in [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Fixed
 
+- `database/raw-sql-interpolation` no longer reports parameterised Prisma
+  queries whose row type is spelled out, such as
+  `prisma.$queryRaw<{ id: string; count: number }[]>` followed by a template:
+  the tag was looked for in a fixed 40 characters before the backtick, and a
+  type argument longer than that, or across lines, hid it. Template literals
+  now come from the lexer, so a `Prisma.sql` fragment nested inside another
+  can no longer pair the wrong backticks, and SQL words inside a `${…}`
+  expression no longer make a template a query. On a private NestJS + Prisma
+  application every finding the rule made in production code was one of these
+  — 8 critical blockers across its working copies, none real. The corpus loses
+  2 false positives and gains 3 findings that mis-pairing had hidden: two
+  genuine interpolated queries, and one LLM prompt that reads "select the next
+  role from", recorded in `corpus/TRIAGE.md`. Blockers are unchanged.
 - Upgrade `ignore` from 7.0.6 to 7.0.11 and rebuild the GitHub Action bundle.
   Ignore patterns now handle bracket expressions, escaped characters, trailing
   whitespace, BOM-only lines and wildcard separators more faithfully. A trailing
   `a/**/` pattern keeps direct files under `a/` available for scanning while
   excluding its subdirectories. Regression tests cover both the scanner and the
   committed Action bundle.
+- Thirteen of the 39 blocking findings across the validation corpus were false
+  positives. A blocker forces `NOT READY` by itself, so each of these was a wrong
+  verdict, not a noisy line. All 39 were read against the source they cite; the
+  record is in [corpus/TRIAGE.md](corpus/TRIAGE.md). Corpus findings went from
+  2,818 to 2,805 with none added.
+
+  - `security/hardcoded-secret` no longer reports names as credentials. A literal
+    on a credential-named binding was reported whenever it was long enough and
+    passed an entropy threshold — which ordinary multi-word identifiers do. Error
+    codes (`TOKEN_EXPIRED = 'TOKEN_EXPIRED'`), storage keys
+    (`"anythingllm_authTimestamp"`), index names, translated labels and
+    `ENTER_API_KEY_HERE` instructions were all critical blockers. A source
+    literal that spells its own binding, or is built entirely from words in an
+    identifier convention, is now recognised as a name — in JavaScript and
+    TypeScript source only; values in `.env` files, `.envrc` and workflow YAML
+    are configuration and are judged as before. The `placeholder` text of a
+    form field is skipped unless it is a provider-format key that is not spelled
+    out in words: a real key shown to every visitor is still reported.
+    Provider-format keys elsewhere and tokens containing digits are detected as
+    before. One case is given up deliberately and documented in
+    `docs/LIMITATIONS.md`: a secret made only of dictionary words in source
+    code.
+  - `security/unsafe-shell-exec` reads the call's own arguments rather than a
+    fixed window after it. `execSync('yarn config get x', { cwd })` was a
+    blocker when the next statement, or the callback, contained a template
+    literal, and a `spawn` without `shell: true` borrowed that option from the
+    call after it. With `shell: true`, interpolation in the argument array is
+    now reported as well, since Node joins it into the command line.
+  - `database/hardcoded-connection-string` no longer reports text that describes
+    the format of a connection string, such as
+    `mysql://USER:PASSWORD@HOST:PORT/DATABASE` in an error message or a form
+    placeholder. Host and port must both be placeholder words: a real host
+    with a word port, or a port supplied by interpolation, is still reported.
 
 ## [1.0.1] - 2026-08-28
 

@@ -9,6 +9,18 @@ const CONNECTION_STRING =
 const LOCAL_HOST =
   /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|host\.docker\.internal|db|postgres|mysql|redis|mongo)(?::\d+)?$/;
 
+/**
+ * An authority that describes the shape of a connection string instead of
+ * naming a server: `HOST:PORT`, `host:port`, `hostname`, `<host>`. Both
+ * halves must be placeholder words. `mysql://USER:PASSWORD@HOST:PORT/DATABASE`
+ * is help text - an error message, a form placeholder - with no credential in
+ * it to leak, but `db.prod.example.com:PORT` names a real server, and the
+ * password next to it is real even if a deploy script fills the port in later.
+ * A port supplied by interpolation (`:${port}`) is not a word either.
+ */
+const SYNTAX_TEMPLATE_HOST =
+  /^[<[{]?(?:host(?:name)?|server|address|domain)[>\]}]?(?::[<[{]?port(?:_?number)?[>\]}]?)?$/i;
+
 export default defineRule({
   meta: {
     id: 'database/hardcoded-connection-string',
@@ -49,6 +61,7 @@ export default defineRule({
       const [scheme, user, password, host] = match.groups;
       if (password === undefined || host === undefined) continue;
       if (password.startsWith('${') || password.includes('$')) continue;
+      if (SYNTAX_TEMPLATE_HOST.test(host)) continue;
       if (
         /^(?:password|postgres|root|example|changeme|secret|test|mysecretpassword)$/i.test(password)
       ) {

@@ -4010,6 +4010,8 @@ var MIN_ENTROPY_LENGTH = 24;
 var ENTROPY_THRESHOLD = 3.6;
 var SECRET_ASSIGNMENT = /(?:const|let|var|readonly|public|private)?\s*([A-Za-z_$][\w$]*)\s*[:=]\s*$/;
 var SECRET_NAME = /(?:secret|token|password|passwd|pwd|apikey|api_key|accesskey|access_key|privatekey|private_key|credential|auth|clientsecret|client_secret|dsn|connectionstring|connection_string)/i;
+var PLACEHOLDER_ATTRIBUTE = /\bplaceholder\s*[:=]\s*\{?\s*$/;
+var PROGRAM_SOURCE = /\.[cm]?[jt]sx?$/;
 var hardcoded_secret_default = defineRule({
   meta: {
     id: "security/hardcoded-secret",
@@ -4073,9 +4075,12 @@ var hardcoded_secret_default = defineRule({
       const value = literal.value;
       if (value.length < 12 || value.length > 512) continue;
       const before = content.slice(Math.max(0, literal.start - 80), literal.start);
+      if (PLACEHOLDER_ATTRIBUTE.test(before) && (matchSignature(value) === null || isBuiltFromWords(value))) {
+        continue;
+      }
       const assignment = SECRET_ASSIGNMENT.exec(before);
       const assignedTo = assignment?.[1] ?? null;
-      const verdict = classify(value, assignedTo);
+      const verdict = classify(value, assignedTo, { inSource: PROGRAM_SOURCE.test(file.path) });
       if (verdict === null) continue;
       reported++;
       ctx.report({
@@ -4087,7 +4092,7 @@ var hardcoded_secret_default = defineRule({
     }
   }
 });
-function classify(value, assignedTo) {
+function classify(value, assignedTo, options = {}) {
   if (isPlaceholderValue(value)) return null;
   const signature = matchSignature(value);
   if (signature !== null) {
@@ -4095,14 +4100,35 @@ function classify(value, assignedTo) {
   }
   if (assignedTo === null || !SECRET_NAME.test(assignedTo)) return null;
   if (value.length < MIN_ENTROPY_LENGTH) return null;
+  if (sameName(value, assignedTo)) return null;
   if (!/^[A-Za-z0-9_\-+/=.:]+$/.test(value)) return null;
   if (/\s/.test(value)) return null;
   if (value.startsWith("http://") || value.startsWith("https://")) return null;
   if (value.startsWith("./") || value.startsWith("../") || value.startsWith("/")) return null;
   if (/^[a-z]+(?:[-_.][a-z0-9]+)+$/.test(value)) return null;
+  if (options.inSource === true && isBuiltFromWords(value)) return null;
   if (/[|\\()[\]{}*+^$?<>!]/.test(value)) return null;
   if (shannonEntropy(value) < ENTROPY_THRESHOLD) return null;
   return { label: "Credential", confidence: "medium" };
+}
+function sameName(a, b) {
+  const normalise = (s) => s.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
+  return normalise(a) === normalise(b);
+}
+function isBuiltFromWords(value) {
+  const segments = value.split(/[-_.:]/);
+  if (segments.at(-1) === "") segments.pop();
+  let words = 0;
+  for (const segment of segments) {
+    if (!/^[A-Za-z]+$/.test(segment)) return false;
+    if (/^[A-Z]+$/.test(segment)) {
+      words += 1;
+      continue;
+    }
+    if (/[A-Z](?![a-z])/.test(segment)) return false;
+    words += 1 + (segment.slice(1).match(/[A-Z]/g)?.length ?? 0);
+  }
+  return words >= 2;
 }
 
 // src/rules/security/insecure-randomness.ts
@@ -4376,11 +4402,13 @@ var unsafe_shell_exec_default = defineRule({
       if (reported >= MAX_FINDINGS_PER_RULE) return;
       const fn = match.groups[0];
       if (fn === void 0) continue;
-      const argsRegion = file.content.slice(match.index, match.index + 400);
-      const usesShellOption = /shell\s*:\s*(?:true|['"])/.test(argsRegion);
+      const [command, args, options] = leadingArguments(file, match.index);
+      const usesShellOption = [args, options].some(
+        (arg) => arg !== void 0 && /\bshell\s*:\s*(?:true|['"])/.test(arg)
+      );
       const isShellFn = fn === "exec" || fn === "execSync";
       if (!isShellFn && !usesShellOption) continue;
-      const interpolated = hasInterpolation(file.content, match.index);
+      const interpolated = command !== void 0 && hasInterpolation(command) || !isShellFn && args?.trimStart().startsWith("[") === true && hasInterpolation(args);
       if (!interpolated) continue;
       reported++;
       ctx.report({
@@ -4392,13 +4420,35 @@ var unsafe_shell_exec_default = defineRule({
     }
   }
 });
-function hasInterpolation(content, offset) {
-  const open = content.indexOf("(", offset);
-  if (open === -1) return false;
-  const region = content.slice(open, open + 300);
-  if (/`[^`]*\$\{/.test(region)) return true;
-  if (/['"][^'"\n]*['"]\s*\+/.test(region)) return true;
-  if (/\+\s*[A-Za-z_$][\w$.]*\s*[,)]/.test(region)) return true;
+var MAX_COMMAND_LENGTH = 4e3;
+function leadingArguments(file, offset) {
+  const code = file.code;
+  const open = code.indexOf("(", offset);
+  if (open === -1) return [];
+  const limit = Math.min(code.length, open + 1 + MAX_COMMAND_LENGTH);
+  const args = [];
+  let start = open + 1;
+  let depth = 0;
+  for (let i = open + 1; i < limit && args.length < 3; i++) {
+    const ch = code[i];
+    if (ch === "(" || ch === "[" || ch === "{") depth++;
+    else if (ch === ")" || ch === "]" || ch === "}") {
+      if (depth === 0) {
+        args.push(file.content.slice(start, i));
+        break;
+      }
+      depth--;
+    } else if (ch === "," && depth === 0) {
+      args.push(file.content.slice(start, i));
+      start = i + 1;
+    }
+  }
+  return args;
+}
+function hasInterpolation(command) {
+  if (/`[^`]*\$\{/.test(command)) return true;
+  if (/['"][^'"\n]*['"]\s*\+/.test(command)) return true;
+  if (/\+\s*[A-Za-z_$][\w$.]*\s*(?:[,)]|$)/.test(command)) return true;
   return false;
 }
 
@@ -5092,6 +5142,7 @@ var destructive_migration_default = defineRule({
 // src/rules/database/hardcoded-connection-string.ts
 var CONNECTION_STRING = /\b(postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|rediss|amqp|clickhouse):\/\/([^:@\s/'"]{1,64}):([^@\s'"]{1,256})@([^\s/'"]{1,256})/g;
 var LOCAL_HOST = /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|host\.docker\.internal|db|postgres|mysql|redis|mongo)(?::\d+)?$/;
+var SYNTAX_TEMPLATE_HOST = /^[<[{]?(?:host(?:name)?|server|address|domain)[>\]}]?(?::[<[{]?port(?:_?number)?[>\]}]?)?$/i;
 var hardcoded_connection_string_default = defineRule({
   meta: {
     id: "database/hardcoded-connection-string",
@@ -5127,6 +5178,7 @@ var hardcoded_connection_string_default = defineRule({
       const [scheme, user, password, host] = match.groups;
       if (password === void 0 || host === void 0) continue;
       if (password.startsWith("${") || password.includes("$")) continue;
+      if (SYNTAX_TEMPLATE_HOST.test(host)) continue;
       if (/^(?:password|postgres|root|example|changeme|secret|test|mysecretpassword)$/i.test(password)) {
         if (LOCAL_HOST.test(host)) continue;
       }
@@ -5230,9 +5282,10 @@ var prisma_raw_unsafe_default = defineRule({
 });
 
 // src/rules/database/raw-sql-interpolation.ts
-var SQL_TEMPLATE = /`([^`]{0,600})`/g;
+var MAX_TEMPLATE_LENGTH = 600;
 var SQL_STATEMENT = /\b(?:select\s+[\s\S]{0,80}?\bfrom\b|insert\s+into\b|update\s+[a-z_"][\w".]*\s+set\b|delete\s+from\b|drop\s+table\b|alter\s+table\b)/i;
-var SAFE_TAGS = /(?:\$queryRaw|\$executeRaw|\bsql|\bSQL|\bpostgres|\bneon|\bsqlTag)(?:<[^<>]{0,80}>)?\s*$/;
+var SAFE_TAG = /(?:\$queryRaw|\$executeRaw|\bsql|\bSQL|\bpostgres|\bneon|\bsqlTag)$/;
+var MAX_TYPE_ARGUMENTS_LENGTH = 400;
 var CONCAT_QUERY = /\b(?:query|execute|raw|run|all|get|prepare)\s*\(\s*['"][^'"\n]{0,200}(?:select|insert|update|delete)[^'"\n]{0,200}['"]\s*\+/gi;
 var raw_sql_interpolation_default = defineRule({
   meta: {
@@ -5254,13 +5307,13 @@ var raw_sql_interpolation_default = defineRule({
     if (isNonProductionFile(file)) return;
     const inRequestPath = file.role === "next-app-route" || file.role === "next-pages-api" || file.role === "server-actions" || file.role === "server-module";
     let reported = 0;
-    for (const match of file.matches(SQL_TEMPLATE)) {
+    for (const literal of file.strings) {
       if (reported >= MAX_FINDINGS_PER_RULE) return;
-      const body = file.content.slice(match.index + 1, match.index + match.text.length - 1);
-      if (!body.includes("${")) continue;
-      if (!SQL_STATEMENT.test(body)) continue;
-      const before = file.content.slice(Math.max(0, match.index - 40), match.index);
-      if (SAFE_TAGS.test(before.trimEnd())) continue;
+      if (literal.quote !== "`" || !literal.interpolated) continue;
+      if (literal.raw.length > MAX_TEMPLATE_LENGTH) continue;
+      if (!SQL_STATEMENT.test(literalText(file, literal.start, literal.end))) continue;
+      if (hasSafeTag(file.code, literal.start)) continue;
+      const match = { index: literal.start, text: file.content.slice(literal.start, literal.end) };
       reported++;
       ctx.report({
         severity: inRequestPath ? "critical" : "high",
@@ -5281,6 +5334,45 @@ var raw_sql_interpolation_default = defineRule({
     }
   }
 });
+function literalText(file, start, end) {
+  const code = file.code;
+  let text = "";
+  let i = start + 1;
+  const bodyEnd = end - 1;
+  while (i < bodyEnd) {
+    if (code[i] === "$" && code[i + 1] === "{") {
+      let depth = 1;
+      i += 2;
+      while (i < bodyEnd && depth > 0) {
+        if (code[i] === "{") depth++;
+        else if (code[i] === "}") depth--;
+        i++;
+      }
+      text += "?";
+      continue;
+    }
+    text += file.content[i];
+    i++;
+  }
+  return text;
+}
+function hasSafeTag(code, start) {
+  let i = start - 1;
+  while (i >= 0 && /\s/.test(code[i])) i--;
+  if (code[i] === ">" && code[i - 1] !== "=") {
+    const stop = Math.max(0, i - MAX_TYPE_ARGUMENTS_LENGTH);
+    let depth = 0;
+    for (; i >= stop; i--) {
+      const ch = code[i];
+      if (ch === ">" && code[i - 1] !== "=") depth++;
+      else if (ch === "<" && --depth === 0) break;
+    }
+    if (depth !== 0) return false;
+    i--;
+    while (i >= 0 && /\s/.test(code[i])) i--;
+  }
+  return SAFE_TAG.test(code.slice(Math.max(0, i - 40), i + 1));
+}
 
 // src/rules/database/supabase-missing-rls.ts
 var MANAGED_PREFIX = /^(?:auth|storage|realtime|supabase_|pgsodium|vault|extensions|graphql|net|cron)\b/i;
