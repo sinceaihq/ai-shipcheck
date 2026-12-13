@@ -1482,6 +1482,7 @@ var ALWAYS_READ_FILENAMES = [
 ];
 
 // src/filesystem/walk.ts
+var MAX_GIT_FILE_BYTES = 4096;
 async function walk(options) {
   const limits = { ...DEFAULT_LIMITS, ...options.limits };
   const root = await resolveScanRoot(options.root);
@@ -1494,6 +1495,8 @@ async function walk(options) {
   let truncated = false;
   const rootReal = await safeRealpath(root);
   if (rootReal !== null) visitedRealDirs.add(rootReal);
+  const rootIsGitCheckout = await safeLstat(path4.join(root, ".git")) !== null;
+  const nestedCheckouts = [];
   const baseStack = IgnoreStack.create(root, options.exclude ?? []);
   const queue = [
     { dir: root, depth: 0, stack: baseStack }
@@ -1505,7 +1508,6 @@ async function walk(options) {
       truncated = true;
       continue;
     }
-    const stack = respectGitignore ? await current.stack.withIgnoreFilesIn(current.dir) : current.stack;
     let entries;
     try {
       entries = await fs3.readdir(current.dir, { withFileTypes: true });
@@ -1516,6 +1518,13 @@ async function walk(options) {
       skipped.push({ path: relativePosix(root, current.dir), reason: "unreadable" });
       continue;
     }
+    if (rootIsGitCheckout && current.dir !== root && entries.some((entry) => entry.name === ".git") && await classifyNestedGit(path4.join(current.dir, ".git")) === "separate-checkout") {
+      const rel = relativePosix(root, current.dir);
+      nestedCheckouts.push(rel);
+      skipped.push({ path: rel, reason: "nested-checkout" });
+      continue;
+    }
+    const stack = respectGitignore ? await current.stack.withIgnoreFilesIn(current.dir) : current.stack;
     entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
     for (const entry of entries) {
       const abs = path4.join(current.dir, entry.name);
@@ -1615,12 +1624,44 @@ async function walk(options) {
     files.push({ path: rel, absolutePath: path4.join(root, ...rel.split("/")), size });
     return true;
   }
+  if (nestedCheckouts.length > 0) {
+    nestedCheckouts.sort();
+    const shown = nestedCheckouts.slice(0, 3).join(", ");
+    const more = nestedCheckouts.length > 3 ? `, and ${nestedCheckouts.length - 3} more` : "";
+    warnings.push(
+      `Skipped ${nestedCheckouts.length} nested git ${nestedCheckouts.length === 1 ? "checkout" : "checkouts"} (${shown}${more}). Each is a separate repository or worktree, not part of this one; scan it directly to check it.`
+    );
+  }
   files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   return { files, skipped, warnings, truncated };
+}
+async function classifyNestedGit(gitPath) {
+  const stat = await safeLstat(gitPath);
+  if (stat === null || !stat.isFile() || stat.size > MAX_GIT_FILE_BYTES) {
+    return "separate-checkout";
+  }
+  let text;
+  try {
+    text = await fs3.readFile(gitPath, "utf8");
+  } catch {
+    return "separate-checkout";
+  }
+  const pointer = /^gitdir:\s*(.+)$/m.exec(text)?.[1]?.trim().replace(/\\/g, "/");
+  if (pointer === void 0) return "separate-checkout";
+  if (/\/worktrees\/[^/]+\/?$/.test(pointer)) return "separate-checkout";
+  if (/(?:^|\/)modules\//.test(pointer)) return "submodule";
+  return "separate-checkout";
 }
 async function resolveScanRoot(target) {
   const resolved = path4.resolve(target);
   return await safeRealpath(resolved) ?? resolved;
+}
+async function safeLstat(p) {
+  try {
+    return await fs3.lstat(p);
+  } catch {
+    return null;
+  }
 }
 async function safeRealpath(p) {
   try {

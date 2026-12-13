@@ -23,7 +23,8 @@ export type SkipReason =
   | 'unreadable'
   | 'depth-limit'
   | 'file-limit'
-  | 'byte-limit';
+  | 'byte-limit'
+  | 'nested-checkout';
 
 export interface WalkSkip {
   readonly path: string;
@@ -49,6 +50,9 @@ export interface WalkOptions {
   readonly accept: (relativePath: string, size: number) => boolean;
 }
 
+/** Upper bound on how much of a `.git` file is read to classify it. */
+const MAX_GIT_FILE_BYTES = 4096;
+
 /**
  * Walk a repository safely.
  *
@@ -60,8 +64,13 @@ export interface WalkOptions {
  *   that branch, so a self-referential symlink cannot spin.
  * - **Bounded.** File count, per-file size and total bytes are all capped; the
  *   walk stops cleanly and reports `truncated` rather than exhausting memory.
- * - **No execution.** The walker only ever calls `readdir`/`lstat`. Nothing in
- *   the target repository is executed, imported, or evaluated.
+ * - **No execution.** The walker only ever calls `readdir`/`lstat`, and reads
+ *   ignore files and small `.git` pointer files as text. Nothing in the target
+ *   repository is executed, imported, or evaluated.
+ * - **One repository.** When the root is a git working tree, a directory
+ *   below it that is its own checkout - a nested clone or a linked worktree -
+ *   is not part of the project and is skipped, as git skips it. Submodules
+ *   are still scanned. See {@link classifyNestedGit}.
  */
 export async function walk(options: WalkOptions): Promise<WalkResult> {
   const limits: ScanLimits = { ...DEFAULT_LIMITS, ...options.limits };
@@ -80,6 +89,10 @@ export async function walk(options: WalkOptions): Promise<WalkResult> {
 
   const rootReal = await safeRealpath(root);
   if (rootReal !== null) visitedRealDirs.add(rootReal);
+  // Only a root that is itself a git working tree has nested checkouts to
+  // skip. A plain directory holding several clones is scanned as before.
+  const rootIsGitCheckout = (await safeLstat(path.join(root, '.git'))) !== null;
+  const nestedCheckouts: string[] = [];
 
   const baseStack = IgnoreStack.create(root, options.exclude ?? []);
 
@@ -95,10 +108,6 @@ export async function walk(options: WalkOptions): Promise<WalkResult> {
       continue;
     }
 
-    const stack = respectGitignore
-      ? await current.stack.withIgnoreFilesIn(current.dir)
-      : current.stack;
-
     let entries: Dirent[];
     try {
       entries = await fs.readdir(current.dir, { withFileTypes: true });
@@ -109,6 +118,22 @@ export async function walk(options: WalkOptions): Promise<WalkResult> {
       skipped.push({ path: relativePosix(root, current.dir), reason: 'unreadable' });
       continue;
     }
+
+    if (
+      rootIsGitCheckout &&
+      current.dir !== root &&
+      entries.some((entry) => entry.name === '.git') &&
+      (await classifyNestedGit(path.join(current.dir, '.git'))) === 'separate-checkout'
+    ) {
+      const rel = relativePosix(root, current.dir);
+      nestedCheckouts.push(rel);
+      skipped.push({ path: rel, reason: 'nested-checkout' });
+      continue;
+    }
+
+    const stack = respectGitignore
+      ? await current.stack.withIgnoreFilesIn(current.dir)
+      : current.stack;
 
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
@@ -222,8 +247,55 @@ export async function walk(options: WalkOptions): Promise<WalkResult> {
     return true;
   }
 
+  if (nestedCheckouts.length > 0) {
+    nestedCheckouts.sort();
+    const shown = nestedCheckouts.slice(0, 3).join(', ');
+    const more = nestedCheckouts.length > 3 ? `, and ${nestedCheckouts.length - 3} more` : '';
+    warnings.push(
+      `Skipped ${nestedCheckouts.length} nested git ${nestedCheckouts.length === 1 ? 'checkout' : 'checkouts'} (${shown}${more}). Each is a separate repository or worktree, not part of this one; scan it directly to check it.`,
+    );
+  }
+
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return { files, skipped, warnings, truncated };
+}
+
+/**
+ * Decide what a `.git` entry inside a subdirectory of the scan root means.
+ *
+ * - A `.git` **directory** is a nested clone: a different repository that git
+ *   reports as untracked and never treats as part of this one.
+ * - A `.git` **file** is a pointer. When it points into a `modules/` directory
+ *   it is a submodule, which the superproject records and which may hold
+ *   first-party code, so it is scanned. Any other pointer is a linked
+ *   worktree - typically a coding agent's working copy of this same
+ *   repository - and scanning it would report every finding again.
+ *
+ * Only `lstat` and a bounded read of a regular file are performed. A symlink,
+ * FIFO or oversized `.git` is never followed or read; it is treated as a
+ * separate checkout, which is what git would make of it.
+ */
+export async function classifyNestedGit(
+  gitPath: string,
+): Promise<'submodule' | 'separate-checkout'> {
+  const stat = await safeLstat(gitPath);
+  if (stat === null || !stat.isFile() || stat.size > MAX_GIT_FILE_BYTES) {
+    return 'separate-checkout';
+  }
+  let text: string;
+  try {
+    text = await fs.readFile(gitPath, 'utf8');
+  } catch {
+    return 'separate-checkout';
+  }
+  const pointer = /^gitdir:\s*(.+)$/m.exec(text)?.[1]?.trim().replace(/\\/g, '/');
+  if (pointer === undefined) return 'separate-checkout';
+  // A linked worktree's pointer ends in `<git dir>/worktrees/<name>`; test it
+  // first so a repository that merely lives under a `modules` directory, or a
+  // worktree of a submodule, is not mistaken for a submodule.
+  if (/\/worktrees\/[^/]+\/?$/.test(pointer)) return 'separate-checkout';
+  if (/(?:^|\/)modules\//.test(pointer)) return 'submodule';
+  return 'separate-checkout';
 }
 
 /**
@@ -236,6 +308,14 @@ export async function walk(options: WalkOptions): Promise<WalkResult> {
 export async function resolveScanRoot(target: string): Promise<string> {
   const resolved = path.resolve(target);
   return (await safeRealpath(resolved)) ?? resolved;
+}
+
+async function safeLstat(p: string): Promise<Stats | null> {
+  try {
+    return await fs.lstat(p);
+  } catch {
+    return null;
+  }
 }
 
 async function safeRealpath(p: string): Promise<string | null> {
