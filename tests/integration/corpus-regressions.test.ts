@@ -383,6 +383,78 @@ describe('database/raw-sql-interpolation', () => {
     });
     expect(fired).toContain('database/raw-sql-interpolation');
   });
+
+  // The next four were found validating against a private NestJS + Prisma
+  // application (not public, so reproduced synthetically). Every finding the
+  // rule made in its production backend was one of these shapes - all of
+  // them parameterised, or not SQL at all.
+  it.each([
+    [
+      // The tag was looked for in a fixed 40 characters before the backtick,
+      // and a row type pushes `$queryRaw` out of that window.
+      'type arguments spread over several lines',
+      [
+        'export async function cast(prisma: any, userId: string, pairKey: string) {',
+        '  const [result] = await prisma.$queryRaw<',
+        '    { outcome: string; votes_cast: number }[]',
+        '  >`',
+        '    SELECT outcome, votes_cast FROM cast_vote(${userId}, ${pairKey})',
+        '  `;',
+        '  return result;',
+        '}',
+      ].join('\n'),
+    ],
+    [
+      'long type arguments on one line',
+      'export const byCountry = (prisma: any, id: string) => prisma.$queryRaw<{ country: string | null; count: number }[]>`SELECT country, count(*)::int AS count FROM "User" WHERE "hackathonId" = ${id} GROUP BY country`;',
+    ],
+    [
+      // A backtick regex paired the inner template's closing backtick with
+      // the outer template's, and judged the text between them.
+      'a tagged template nested in another',
+      [
+        'const teamOf = (u: string, h: unknown) => Prisma.sql`(SELECT m."teamId" FROM "Membership" m WHERE m."userId" = ${u} AND m."hackathonId" = ${h})`;',
+        'export const entry = (userId: string, hackathonId: string) => Prisma.sql`',
+        '  WITH team AS (',
+        '    SELECT ${teamOf(userId, Prisma.sql`${hackathonId}`)} AS "teamId"',
+        '  )',
+        '  SELECT s.id FROM "Submission" s, team',
+        '  WHERE s."hackathonId" = ${hackathonId} AND s."teamId" = team."teamId"',
+        '`;',
+      ].join('\n'),
+    ],
+    [
+      // An adversarial test URL: the SQL is inside the interpolated
+      // expression, not the template's own text, and nothing is a query.
+      'SQL words inside an interpolated expression',
+      'export const probe = (call: (m: string, u: string) => unknown) => call("GET", `/api/hackathons/${encodeURIComponent("\'; DROP TABLE \\"User\\"; --")}`);',
+    ],
+  ])('does not report %s', async (_what, source) => {
+    const fired = await scanCase({ 'lib/q.ts': source });
+    expect(fired).not.toContain('database/raw-sql-interpolation');
+  });
+
+  it.each([
+    [
+      'type arguments on a function that does not parameterise',
+      'export const run = (db: any, id: string) => db.query<Row[]>(`SELECT * FROM users WHERE id = ${id}`);',
+    ],
+    [
+      'an unknown tag with type arguments',
+      'export const run = (id: string) => raw<Row[]>`SELECT * FROM users WHERE id = ${id}`;',
+    ],
+    [
+      '$queryRawUnsafe, which does not parameterise',
+      'export const run = (prisma: any, id: string) => prisma.$queryRawUnsafe<Row[]>(`SELECT * FROM users WHERE id = ${id}`);',
+    ],
+    [
+      'an untagged query whose interpolations include a safe fragment',
+      'export const run = (db: any, id: string) => db.query(`SELECT * FROM t WHERE ${Prisma.sql`a = 1`} AND id = ${id}`);',
+    ],
+  ])('still reports %s', async (_what, source) => {
+    const fired = await scanCase({ 'lib/q.ts': source });
+    expect(fired).toContain('database/raw-sql-interpolation');
+  });
 });
 
 describe('performance/unbounded-query', () => {
