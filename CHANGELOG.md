@@ -51,6 +51,19 @@ The full policy is in [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Fixed
 
+- `database/raw-sql-interpolation` no longer reports parameterised Prisma
+  queries whose row type is spelled out, such as
+  `prisma.$queryRaw<{ id: string; count: number }[]>` followed by a template:
+  the tag was looked for in a fixed 40 characters before the backtick, and a
+  type argument longer than that, or across lines, hid it. Template literals
+  now come from the lexer, so a `Prisma.sql` fragment nested inside another
+  can no longer pair the wrong backticks, and SQL words inside a `${…}`
+  expression no longer make a template a query. On a private NestJS + Prisma
+  application every finding the rule made in production code was one of these
+  — 8 critical blockers across its working copies, none real. The corpus loses
+  2 false positives and gains 3 findings that mis-pairing had hidden: two
+  genuine interpolated queries, and one LLM prompt that reads "select the next
+  role from", recorded in `corpus/TRIAGE.md`. Blockers are unchanged.
 - Upgrade `ignore` from 7.0.6 to 7.0.11 and rebuild the GitHub Action bundle.
   Ignore patterns now handle bracket expressions, escaped characters, trailing
   whitespace, BOM-only lines and wildcard separators more faithfully. A trailing

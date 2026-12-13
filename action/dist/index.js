@@ -5230,9 +5230,10 @@ var prisma_raw_unsafe_default = defineRule({
 });
 
 // src/rules/database/raw-sql-interpolation.ts
-var SQL_TEMPLATE = /`([^`]{0,600})`/g;
+var MAX_TEMPLATE_LENGTH = 600;
 var SQL_STATEMENT = /\b(?:select\s+[\s\S]{0,80}?\bfrom\b|insert\s+into\b|update\s+[a-z_"][\w".]*\s+set\b|delete\s+from\b|drop\s+table\b|alter\s+table\b)/i;
-var SAFE_TAGS = /(?:\$queryRaw|\$executeRaw|\bsql|\bSQL|\bpostgres|\bneon|\bsqlTag)(?:<[^<>]{0,80}>)?\s*$/;
+var SAFE_TAG = /(?:\$queryRaw|\$executeRaw|\bsql|\bSQL|\bpostgres|\bneon|\bsqlTag)$/;
+var MAX_TYPE_ARGUMENTS_LENGTH = 400;
 var CONCAT_QUERY = /\b(?:query|execute|raw|run|all|get|prepare)\s*\(\s*['"][^'"\n]{0,200}(?:select|insert|update|delete)[^'"\n]{0,200}['"]\s*\+/gi;
 var raw_sql_interpolation_default = defineRule({
   meta: {
@@ -5254,13 +5255,13 @@ var raw_sql_interpolation_default = defineRule({
     if (isNonProductionFile(file)) return;
     const inRequestPath = file.role === "next-app-route" || file.role === "next-pages-api" || file.role === "server-actions" || file.role === "server-module";
     let reported = 0;
-    for (const match of file.matches(SQL_TEMPLATE)) {
+    for (const literal of file.strings) {
       if (reported >= MAX_FINDINGS_PER_RULE) return;
-      const body = file.content.slice(match.index + 1, match.index + match.text.length - 1);
-      if (!body.includes("${")) continue;
-      if (!SQL_STATEMENT.test(body)) continue;
-      const before = file.content.slice(Math.max(0, match.index - 40), match.index);
-      if (SAFE_TAGS.test(before.trimEnd())) continue;
+      if (literal.quote !== "`" || !literal.interpolated) continue;
+      if (literal.raw.length > MAX_TEMPLATE_LENGTH) continue;
+      if (!SQL_STATEMENT.test(literalText(file, literal.start, literal.end))) continue;
+      if (hasSafeTag(file.code, literal.start)) continue;
+      const match = { index: literal.start, text: file.content.slice(literal.start, literal.end) };
       reported++;
       ctx.report({
         severity: inRequestPath ? "critical" : "high",
@@ -5281,6 +5282,45 @@ var raw_sql_interpolation_default = defineRule({
     }
   }
 });
+function literalText(file, start, end) {
+  const code = file.code;
+  let text = "";
+  let i = start + 1;
+  const bodyEnd = end - 1;
+  while (i < bodyEnd) {
+    if (code[i] === "$" && code[i + 1] === "{") {
+      let depth = 1;
+      i += 2;
+      while (i < bodyEnd && depth > 0) {
+        if (code[i] === "{") depth++;
+        else if (code[i] === "}") depth--;
+        i++;
+      }
+      text += "?";
+      continue;
+    }
+    text += file.content[i];
+    i++;
+  }
+  return text;
+}
+function hasSafeTag(code, start) {
+  let i = start - 1;
+  while (i >= 0 && /\s/.test(code[i])) i--;
+  if (code[i] === ">" && code[i - 1] !== "=") {
+    const stop = Math.max(0, i - MAX_TYPE_ARGUMENTS_LENGTH);
+    let depth = 0;
+    for (; i >= stop; i--) {
+      const ch = code[i];
+      if (ch === ">" && code[i - 1] !== "=") depth++;
+      else if (ch === "<" && --depth === 0) break;
+    }
+    if (depth !== 0) return false;
+    i--;
+    while (i >= 0 && /\s/.test(code[i])) i--;
+  }
+  return SAFE_TAG.test(code.slice(Math.max(0, i - 40), i + 1));
+}
 
 // src/rules/database/supabase-missing-rls.ts
 var MANAGED_PREFIX = /^(?:auth|storage|realtime|supabase_|pgsodium|vault|extensions|graphql|net|cron)\b/i;
